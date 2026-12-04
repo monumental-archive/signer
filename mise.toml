@@ -14,6 +14,6 @@
 [tools]
 
 [tasks.test]
-description = "sign.yml's input step, cut from the workflow and run row by row (stdlib unittest)"
+description = "sign.yml's input step, cut from the workflow and run row by row (pytest)"
 dir = "{{config_root}}"
 file = "mise-tasks/test"
