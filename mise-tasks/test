@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# An explicit root rather than a walk from `.`: a discovery root is a
+# claim about what is tested, and a wildcard makes that claim silently.
+python3 -m unittest discover --start-directory tests --pattern "test_*.py"
