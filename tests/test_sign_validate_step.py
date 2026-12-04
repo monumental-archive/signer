@@ -35,7 +35,8 @@ The 1,024- and 1,025-subject rows need bash 4 or later. On bash 3.2
 grows faster than quadratically, so outside CI those two rows are
 skipped on bash 3. Under CI they always run.
 
-stdlib `unittest`. Run through the gate as `mise run test`, which `ci`
+pytest, the belt's test runner: one test per row, each in its own
+`tmp_path`. Run through the gate as `mise run test`, which `ci`
 collects.
 """
 
@@ -43,9 +44,9 @@ import json
 import os
 import shutil
 import subprocess
-import unittest
 from pathlib import Path
-from tempfile import TemporaryDirectory
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "sign.yml"
@@ -68,7 +69,7 @@ DEFAULTS = {
 LARGE = 1000  # subject rows above this many lines need bash 4
 BASH_FAST = 4  # the first major version that runs them in seconds
 # What an assertion expects when nothing was exported or written: typed,
-# because a bare `{}` or `[]` handed to assertEqual is read as Any.
+# because a bare `{}` or `[]` in a comparison is read as Any.
 NO_ENVIRONMENT: dict[str, str] = {}
 NO_FILES: list[str] = []
 
@@ -223,23 +224,20 @@ def bash_major() -> int:
 
 
 class Run:
-    """One run of the step, in a temporary directory removed with the test."""
+    """One run of the step, in the test's own temporary directory."""
 
-    def __init__(self, case: unittest.TestCase, inputs: dict[str, str]) -> None:
+    def __init__(self, root: Path, inputs: dict[str, str]) -> None:
         """Run the extracted step with `inputs` over the runner's defaults."""
         if BASH is None:
-            case.fail("no bash on PATH: the step is a bash script")
+            pytest.fail("no bash on PATH: the step is a bash script")
         if (
             len(inputs.get("UNTRUSTED_SUBJECTS", "").split("\n")) > LARGE
             and bash_major() < BASH_FAST
         ):
             if os.environ.get("CI"):
-                case.fail("bash 3 under CI: the large rows must run there")
-            case.skipTest("bash 3.2 takes minutes on a list this long; CI runs it")
+                pytest.fail("bash 3 under CI: the large rows must run there")
+            pytest.skip("bash 3.2 takes minutes on a list this long; CI runs it")
         script, _ = extract_step(WORKFLOW.read_text(encoding="utf-8"))
-        directory = TemporaryDirectory()
-        case.addCleanup(directory.cleanup)
-        root = Path(directory.name)
         self.temp = root / "runner-temp"
         self.temp.mkdir()
         self.output = root / "github-output"
@@ -476,65 +474,82 @@ REFUSALS = [
 ]
 
 
-class Extraction(unittest.TestCase):
-    """The step this suite runs is the one sign.yml carries."""
-
-    def test_step_is_found_by_name_and_id(self) -> None:
-        """Extraction yields a script that begins as the step does."""
-        script, _ = extract_step(WORKFLOW.read_text(encoding="utf-8"))
-        self.assertTrue(script.startswith("set -euo pipefail\n"), script[:80])
-
-    def test_a_renamed_step_fails_by_name(self) -> None:
-        """A rename cannot leave the suite passing on nothing."""
-        text = WORKFLOW.read_text(encoding="utf-8").replace(STEP_NAME, "Something else")
-        with self.assertRaises(StepNotFoundError) as caught:
-            extract_step(text)
-        self.assertEqual(
-            str(caught.exception),
-            f"sign.yml holds 0 steps named '{STEP_NAME}', not 1",
-        )
-
-    def test_every_declared_input_is_set_by_the_rows(self) -> None:
-        """An input added to the step's env cannot go untested."""
-        _, names = extract_step(WORKFLOW.read_text(encoding="utf-8"))
-        declared: list[str] = sorted(names)
-        expected: list[str] = sorted(DEFAULTS)
-        self.assertEqual(declared, expected)
-
-    def test_no_expression_is_expanded_into_the_code(self) -> None:
-        """Caller values reach the step through env only, never `${{ }}`."""
-        script, _ = extract_step(WORKFLOW.read_text(encoding="utf-8"))
-        self.assertNotIn("${{", script)
+# The step this suite runs is the one sign.yml carries.
 
 
-class Refusals(unittest.TestCase):
-    """Every guard refuses with its own message."""
+def test_step_is_found_by_name_and_id() -> None:
+    """Extraction yields a script that begins as the step does."""
+    script, _ = extract_step(WORKFLOW.read_text(encoding="utf-8"))
+    assert script.startswith("set -euo pipefail\n"), script[:80]
 
-    def test_refusals(self) -> None:
-        """Each row: exit 1, the exact message, exactly what was written."""
-        for name, inputs, message, written in REFUSALS:
-            with self.subTest(name):
-                run = Run(self, inputs)
-                self.assertEqual(run.code, 1, run.stderr)
-                self.assertEqual(run.stdout, f"::error::{message}\n")
-                self.assertEqual(run.stderr, "")
-                self.assertEqual(run.outputs(), written["outputs"])
-                self.assertEqual(run.environment(), NO_ENVIRONMENT)
-                self.assertEqual(run.files(), written["files"])
 
-    def test_refusal_does_not_echo_the_offending_value(self) -> None:
-        """A caller-controlled value never reaches the log on refusal."""
-        hostile = "::add-mask::x"
-        for inputs in (
+def test_a_renamed_step_fails_by_name() -> None:
+    """A rename cannot leave the suite passing on nothing."""
+    text = WORKFLOW.read_text(encoding="utf-8").replace(STEP_NAME, "Something else")
+    with pytest.raises(StepNotFoundError) as caught:
+        extract_step(text)
+    assert str(caught.value) == f"sign.yml holds 0 steps named '{STEP_NAME}', not 1"
+
+
+def test_every_declared_input_is_set_by_the_rows() -> None:
+    """An input added to the step's env cannot go untested."""
+    _, names = extract_step(WORKFLOW.read_text(encoding="utf-8"))
+    declared: list[str] = sorted(names)
+    expected: list[str] = sorted(DEFAULTS)
+    assert declared == expected
+
+
+def test_no_expression_is_expanded_into_the_code() -> None:
+    """Caller values reach the step through env only, never `${{ }}`."""
+    script, _ = extract_step(WORKFLOW.read_text(encoding="utf-8"))
+    assert "${{" not in script
+
+
+# Every guard refuses with its own message.
+
+
+@pytest.mark.parametrize(
+    ("inputs", "message", "written"),
+    [pytest.param(*row, id=name) for name, *row in REFUSALS],
+)
+def test_refusals(
+    tmp_path: Path,
+    inputs: dict[str, str],
+    message: str,
+    written: dict[str, object],
+) -> None:
+    """Each row: exit 1, the exact message, exactly what was written."""
+    run = Run(tmp_path, inputs)
+    assert run.code == 1, run.stderr
+    assert run.stdout == f"::error::{message}\n"
+    assert not run.stderr
+    assert run.outputs() == written["outputs"]
+    assert run.environment() == NO_ENVIRONMENT
+    assert run.files() == written["files"]
+
+
+HOSTILE = "::add-mask::x"
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        pytest.param(
             {
-                "UNTRUSTED_PREDICATE_TYPE": hostile,
+                "UNTRUSTED_PREDICATE_TYPE": HOSTILE,
                 "UNTRUSTED_PREDICATE": "{}",
                 "UNTRUSTED_SUBJECTS": manifest(1),
             },
-            {"UNTRUSTED_SUBJECTS": hostile},
-        ):
-            with self.subTest(inputs=inputs):
-                self.assertNotIn(hostile, Run(self, inputs).stdout)
+            id="predicate type",
+        ),
+        pytest.param({"UNTRUSTED_SUBJECTS": HOSTILE}, id="subjects"),
+    ],
+)
+def test_refusal_does_not_echo_the_offending_value(
+    tmp_path: Path, inputs: dict[str, str]
+) -> None:
+    """A caller-controlled value never reaches the log on refusal."""
+    assert HOSTILE not in Run(tmp_path, inputs).stdout
 
 
 PREDICATE_MESSAGE = "predicate is not a single JSON object"
@@ -555,64 +570,66 @@ NOT_ONE_STANDARD_OBJECT = [
 ]
 
 
-class PredicateJson(unittest.TestCase):
-    """The predicate is exactly one object in standard JSON (#92)."""
+# The predicate is exactly one object in standard JSON (#92).
 
-    def test_predicate_must_be_one_standard_object(self) -> None:
-        """Refuse anything else; write one object in its compact form."""
-        for name, predicate in NOT_ONE_STANDARD_OBJECT:
-            with self.subTest(name):
-                run = Run(
-                    self,
-                    {
-                        "UNTRUSTED_PREDICATE_TYPE": OPENVEX,
-                        "UNTRUSTED_PREDICATE": predicate,
-                        "UNTRUSTED_SUBJECTS": manifest(1),
-                    },
-                )
-                self.assertEqual(run.code, 1, run.stderr)
-                self.assertEqual(run.stdout, f"::error::{PREDICATE_MESSAGE}\n")
-                self.assertEqual(run.stderr, "")
-                self.assertEqual(run.environment(), NO_ENVIRONMENT)
-                self.assertEqual(
-                    (run.temp / "predicate.json").read_text(encoding="utf-8"), ""
-                )
-        with self.subTest("an empty input"):
-            # Refused before the parser, by the presence check.
-            run = Run(
-                self,
-                {
-                    "UNTRUSTED_PREDICATE_TYPE": OPENVEX,
-                    "UNTRUSTED_SUBJECTS": manifest(1),
-                },
-            )
-            self.assertEqual(
-                run.stdout,
-                "::error::predicate-type without a predicate asserts nothing\n",
-            )
-        with self.subTest("one object"):
-            # Key order kept, whitespace dropped, a big integer exact,
-            # non-ASCII escaped whether it was sent raw or escaped.
-            sent = (
-                '{\n  "b": [1, 2.5, 100000000000000000001],\n'
-                '  "a": "na\u00efve \\u00ef",\n  "c": null\n}\n'
-            )
-            run = Run(
-                self,
-                {
-                    "UNTRUSTED_PREDICATE_TYPE": OPENVEX,
-                    "UNTRUSTED_PREDICATE": sent,
-                    "UNTRUSTED_SUBJECTS": manifest(1),
-                },
-            )
-            self.assertEqual(run.code, 0, run.stdout + run.stderr)
-            written = (run.temp / "predicate.json").read_text(encoding="utf-8")
-            self.assertEqual(
-                written,
-                '{"b":[1,2.5,100000000000000000001],'
-                '"a":"na\\u00efve \\u00ef","c":null}\n',
-            )
-            self.assertEqual(parsed(written), parsed(sent))
+
+@pytest.mark.parametrize(
+    "predicate",
+    [pytest.param(predicate, id=name) for name, predicate in NOT_ONE_STANDARD_OBJECT],
+)
+def test_predicate_must_be_one_standard_object(tmp_path: Path, predicate: str) -> None:
+    """Refuse anything else, leaving the redirect's file empty."""
+    run = Run(
+        tmp_path,
+        {
+            "UNTRUSTED_PREDICATE_TYPE": OPENVEX,
+            "UNTRUSTED_PREDICATE": predicate,
+            "UNTRUSTED_SUBJECTS": manifest(1),
+        },
+    )
+    assert run.code == 1, run.stderr
+    assert run.stdout == f"::error::{PREDICATE_MESSAGE}\n"
+    assert not run.stderr
+    assert run.environment() == NO_ENVIRONMENT
+    assert not (run.temp / "predicate.json").read_text(encoding="utf-8")
+
+
+def test_an_empty_predicate_is_refused_before_the_parser(tmp_path: Path) -> None:
+    """Refused by the presence check, not the parser."""
+    run = Run(
+        tmp_path,
+        {
+            "UNTRUSTED_PREDICATE_TYPE": OPENVEX,
+            "UNTRUSTED_SUBJECTS": manifest(1),
+        },
+    )
+    assert run.stdout == "::error::predicate-type without a predicate asserts nothing\n"
+
+
+def test_one_object_is_written_in_its_compact_form(tmp_path: Path) -> None:
+    """Key order kept, whitespace dropped, a big integer exact.
+
+    Non-ASCII is escaped whether it was sent raw or escaped.
+    """
+    sent = (
+        '{\n  "b": [1, 2.5, 100000000000000000001],\n'
+        '  "a": "na\u00efve \\u00ef",\n  "c": null\n}\n'
+    )
+    run = Run(
+        tmp_path,
+        {
+            "UNTRUSTED_PREDICATE_TYPE": OPENVEX,
+            "UNTRUSTED_PREDICATE": sent,
+            "UNTRUSTED_SUBJECTS": manifest(1),
+        },
+    )
+    assert run.code == 0, run.stdout + run.stderr
+    written = (run.temp / "predicate.json").read_text(encoding="utf-8")
+    assert (
+        written == '{"b":[1,2.5,100000000000000000001],'
+        '"a":"na\\u00efve \\u00ef","c":null}\n'
+    )
+    assert parsed(written) == parsed(sent)
 
 
 BUNDLE_MESSAGE = "bundle-artifact must be one name of letters, digits, '.', '_' and '-'"
@@ -633,163 +650,156 @@ CANON_BUNDLES = [
 ]
 
 
-class BundleArtifact(unittest.TestCase):
-    """bundle-artifact is one artifact name, checked before any write (#91)."""
+# bundle-artifact is one artifact name, checked before any write (#91).
 
-    def assert_refused(self, run: Run) -> None:
-        """Assert the bundle refusal, with nothing written at all."""
-        self.assertEqual(run.code, 1, run.stderr)
-        self.assertEqual(run.stdout, f"::error::{BUNDLE_MESSAGE}\n")
-        self.assertEqual(run.stderr, "")
-        self.assertFalse(run.output.exists())
-        self.assertFalse(run.env_file.exists())
-        self.assertEqual(run.files(), NO_FILES)
 
-    def test_bundle_artifact_cannot_write_another_output(self) -> None:
-        """A newline and `predicate=true` is refused and writes no output."""
-        run = Run(
-            self,
+def assert_refused(run: Run) -> None:
+    """Assert the bundle refusal, with nothing written at all."""
+    assert run.code == 1, run.stderr
+    assert run.stdout == f"::error::{BUNDLE_MESSAGE}\n"
+    assert not run.stderr
+    assert not run.output.exists()
+    assert not run.env_file.exists()
+    assert run.files() == NO_FILES
+
+
+def test_bundle_artifact_cannot_write_another_output(tmp_path: Path) -> None:
+    """A newline and `predicate=true` is refused and writes no output."""
+    run = Run(
+        tmp_path,
+        {
+            "UNTRUSTED_BUNDLE_ARTIFACT": "attestation-bundle\npredicate=true",
+            "UNTRUSTED_SUBJECTS": manifest(1),
+        },
+    )
+    assert_refused(run)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "attestation bundle",
+        "attestation/bundle",
+        "",
+        "attestation-bundle\n",
+    ],
+)
+def test_names_that_are_not_one_artifact_name(tmp_path: Path, name: str) -> None:
+    """A space, a slash, an explicit empty string, a trailing newline."""
+    assert_refused(
+        Run(
+            tmp_path,
             {
-                "UNTRUSTED_BUNDLE_ARTIFACT": "attestation-bundle\npredicate=true",
+                "UNTRUSTED_BUNDLE_ARTIFACT": name,
                 "UNTRUSTED_SUBJECTS": manifest(1),
             },
-        )
-        self.assert_refused(run)
-
-    def test_names_that_are_not_one_artifact_name(self) -> None:
-        """A space, a slash, an explicit empty string, a trailing newline."""
-        for name in (
-            "attestation bundle",
-            "attestation/bundle",
-            "",
-            "attestation-bundle\n",
-        ):
-            with self.subTest(name=name):
-                self.assert_refused(
-                    Run(
-                        self,
-                        {
-                            "UNTRUSTED_BUNDLE_ARTIFACT": name,
-                            "UNTRUSTED_SUBJECTS": manifest(1),
-                        },
-                    ),
-                )
-
-    def test_the_canon_names_pass(self) -> None:
-        """Every name the canon's callers pass is written as given."""
-        for name in CANON_BUNDLES:
-            with self.subTest(name=name):
-                run = Run(
-                    self,
-                    {
-                        "UNTRUSTED_BUNDLE_ARTIFACT": name,
-                        "UNTRUSTED_SUBJECTS": manifest(1),
-                    },
-                )
-                self.assertEqual(run.code, 0, run.stdout + run.stderr)
-                self.assertEqual(run.outputs()["bundle-artifact"], name)
+        ),
+    )
 
 
-class Passes(unittest.TestCase):
-    """Valid requests write exactly what the attest steps read."""
-
-    def assert_passed(self, run: Run) -> None:
-        """Assert a clean exit with nothing on stderr."""
-        self.assertEqual(run.code, 0, run.stdout + run.stderr)
-        self.assertEqual(run.stderr, "")
-
-    def test_openvex_predicate_with_file_subjects(self) -> None:
-        """One OpenVEX predicate over file subjects."""
-        predicate = (
-            '{ "@context": "https://openvex.dev/ns/v0.2.0",\n  "statements": [] }'
-        )
-        run = Run(
-            self,
-            {
-                "UNTRUSTED_PREDICATE_TYPE": OPENVEX,
-                "UNTRUSTED_PREDICATE": predicate,
-                "UNTRUSTED_SUBJECTS": manifest(2),
-            },
-        )
-        self.assert_passed(run)
-        predicate_file = run.temp / "predicate.json"
-        subjects_file = run.temp / "subjects.sha256"
-        outputs: dict[str, str] = {
-            "bundle-artifact": "attestation-bundle",
-            "predicate": "true",
-            "mode": "files",
-        }
-        self.assertEqual(run.outputs(), outputs)
-        environment: dict[str, str] = {
-            "PREDICATE_FILE": str(predicate_file),
-            "SUBJECTS_FILE": str(subjects_file),
-        }
-        self.assertEqual(run.environment(), environment)
-        written = predicate_file.read_text(encoding="utf-8")
-        self.assertEqual(
-            written, '{"@context":"https://openvex.dev/ns/v0.2.0","statements":[]}\n'
-        )
-        self.assertEqual(parsed(written), parsed(predicate))
-        self.assertEqual(subjects_file.read_text(encoding="utf-8"), manifest(2))
-        self.assertEqual(
-            run.stdout,
-            f"::notice::predicate claim: {OPENVEX}\n"
-            "::notice::2 subjects declared and validated\n" + manifest(2),
-        )
-
-    def test_image_subject(self) -> None:
-        """An image subject writes outputs and no file."""
-        run = Run(
-            self,
-            {
-                "UNTRUSTED_IMAGE_NAME": IMAGE,
-                "UNTRUSTED_IMAGE_DIGEST": DIGEST,
-                "UNTRUSTED_BUNDLE_ARTIFACT": "image-bundle",
-            },
-        )
-        self.assert_passed(run)
-        outputs: dict[str, str] = {
-            "bundle-artifact": "image-bundle",
-            "predicate": "false",
-            "mode": "image",
-        }
-        self.assertEqual(run.outputs(), outputs)
-        self.assertEqual(run.environment(), NO_ENVIRONMENT)
-        self.assertEqual(run.files(), NO_FILES)
-        self.assertEqual(run.stdout, "::notice::signing one image subject\n")
-
-    def test_1024_file_subjects(self) -> None:
-        """The most an attestation carries is accepted whole."""
-        run = Run(self, {"UNTRUSTED_SUBJECTS": manifest(1024)})
-        self.assert_passed(run)
-        subjects_file = run.temp / "subjects.sha256"
-        outputs: dict[str, str] = {
-            "bundle-artifact": "attestation-bundle",
-            "predicate": "false",
-            "mode": "files",
-        }
-        self.assertEqual(run.outputs(), outputs)
-        environment: dict[str, str] = {"SUBJECTS_FILE": str(subjects_file)}
-        self.assertEqual(run.environment(), environment)
-        self.assertEqual(subjects_file.read_text(encoding="utf-8"), manifest(1024))
-        self.assertEqual(
-            run.stdout,
-            "::notice::1024 subjects declared and validated\n" + manifest(1024),
-        )
-
-    def test_crlf_lines_and_blank_lines(self) -> None:
-        """CRLF endings are dropped and blank lines are skipped, not counted."""
-        subjects = "\r\n" + manifest(3, ending="\r\n") + "\r\n\n"
-        run = Run(self, {"UNTRUSTED_SUBJECTS": subjects})
-        self.assert_passed(run)
-        self.assertEqual(
-            (run.temp / "subjects.sha256").read_text(encoding="utf-8"), manifest(3)
-        )
-        self.assertEqual(
-            run.stdout,
-            "::notice::3 subjects declared and validated\n" + manifest(3),
-        )
+@pytest.mark.parametrize("name", CANON_BUNDLES)
+def test_the_canon_names_pass(tmp_path: Path, name: str) -> None:
+    """Every name the canon's callers pass is written as given."""
+    run = Run(
+        tmp_path,
+        {
+            "UNTRUSTED_BUNDLE_ARTIFACT": name,
+            "UNTRUSTED_SUBJECTS": manifest(1),
+        },
+    )
+    assert run.code == 0, run.stdout + run.stderr
+    assert run.outputs()["bundle-artifact"] == name
 
 
-if __name__ == "__main__":
-    unittest.main()
+# Valid requests write exactly what the attest steps read.
+
+
+def assert_passed(run: Run) -> None:
+    """Assert a clean exit with nothing on stderr."""
+    assert run.code == 0, run.stdout + run.stderr
+    assert not run.stderr
+
+
+def test_openvex_predicate_with_file_subjects(tmp_path: Path) -> None:
+    """One OpenVEX predicate over file subjects."""
+    predicate = '{ "@context": "https://openvex.dev/ns/v0.2.0",\n  "statements": [] }'
+    run = Run(
+        tmp_path,
+        {
+            "UNTRUSTED_PREDICATE_TYPE": OPENVEX,
+            "UNTRUSTED_PREDICATE": predicate,
+            "UNTRUSTED_SUBJECTS": manifest(2),
+        },
+    )
+    assert_passed(run)
+    predicate_file = run.temp / "predicate.json"
+    subjects_file = run.temp / "subjects.sha256"
+    outputs: dict[str, str] = {
+        "bundle-artifact": "attestation-bundle",
+        "predicate": "true",
+        "mode": "files",
+    }
+    assert run.outputs() == outputs
+    environment: dict[str, str] = {
+        "PREDICATE_FILE": str(predicate_file),
+        "SUBJECTS_FILE": str(subjects_file),
+    }
+    assert run.environment() == environment
+    written = predicate_file.read_text(encoding="utf-8")
+    assert written == '{"@context":"https://openvex.dev/ns/v0.2.0","statements":[]}\n'
+    assert parsed(written) == parsed(predicate)
+    assert subjects_file.read_text(encoding="utf-8") == manifest(2)
+    assert (
+        run.stdout == f"::notice::predicate claim: {OPENVEX}\n"
+        "::notice::2 subjects declared and validated\n" + manifest(2)
+    )
+
+
+def test_image_subject(tmp_path: Path) -> None:
+    """An image subject writes outputs and no file."""
+    run = Run(
+        tmp_path,
+        {
+            "UNTRUSTED_IMAGE_NAME": IMAGE,
+            "UNTRUSTED_IMAGE_DIGEST": DIGEST,
+            "UNTRUSTED_BUNDLE_ARTIFACT": "image-bundle",
+        },
+    )
+    assert_passed(run)
+    outputs: dict[str, str] = {
+        "bundle-artifact": "image-bundle",
+        "predicate": "false",
+        "mode": "image",
+    }
+    assert run.outputs() == outputs
+    assert run.environment() == NO_ENVIRONMENT
+    assert run.files() == NO_FILES
+    assert run.stdout == "::notice::signing one image subject\n"
+
+
+def test_1024_file_subjects(tmp_path: Path) -> None:
+    """The most an attestation carries is accepted whole."""
+    run = Run(tmp_path, {"UNTRUSTED_SUBJECTS": manifest(1024)})
+    assert_passed(run)
+    subjects_file = run.temp / "subjects.sha256"
+    outputs: dict[str, str] = {
+        "bundle-artifact": "attestation-bundle",
+        "predicate": "false",
+        "mode": "files",
+    }
+    assert run.outputs() == outputs
+    environment: dict[str, str] = {"SUBJECTS_FILE": str(subjects_file)}
+    assert run.environment() == environment
+    assert subjects_file.read_text(encoding="utf-8") == manifest(1024)
+    assert run.stdout == (
+        "::notice::1024 subjects declared and validated\n" + manifest(1024)
+    )
+
+
+def test_crlf_lines_and_blank_lines(tmp_path: Path) -> None:
+    """CRLF endings are dropped and blank lines are skipped, not counted."""
+    subjects = "\r\n" + manifest(3, ending="\r\n") + "\r\n\n"
+    run = Run(tmp_path, {"UNTRUSTED_SUBJECTS": subjects})
+    assert_passed(run)
+    assert (run.temp / "subjects.sha256").read_text(encoding="utf-8") == manifest(3)
+    assert run.stdout == ("::notice::3 subjects declared and validated\n" + manifest(3))
