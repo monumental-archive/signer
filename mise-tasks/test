@@ -4,4 +4,4 @@ set -euo pipefail
 # starts a Python suite (#2177). An explicit path rather than a walk
 # from `.`: a discovery root is a claim about what is tested, and a
 # wildcard makes that claim silently.
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}/belt" measured pytest tests
+"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured pytest tests
