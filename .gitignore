@@ -1,2 +1,3 @@
 # Personal lefthook overrides (canon: never committed).
 lefthook-local.yml
+__pycache__/
