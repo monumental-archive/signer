@@ -42,5 +42,5 @@ jobs:
       # startup_failure with no jobs and no log. Saying it here makes the
       # contract a diff rather than a mystery.
       contents: read # checkout of this repo and of the toolbelt
-    uses: monumental-archive/.github/.github/workflows/ci.yml@440cfaeee38ad89e5fce83a97aaf7cad12b9eac8 # v2.1.0
+    uses: monumental-archive/.github/.github/workflows/ci.yml@716ca463aec521b4ecb419c804e8f88a5dafadfd # v2.1.1
 ...
