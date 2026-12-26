@@ -1,5 +1,4 @@
-# Repo-specific tools and tasks only; the org belt arrives globally with its
-# settings, pins and lock.
+# Repo-specific tools and tasks only.
 #
 # No language toolchain here, deliberately: this repository is YAML and
 # Markdown. A signer with a compiler in it is a signer with a build in it.
