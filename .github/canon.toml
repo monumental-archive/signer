@@ -1,0 +1,31 @@
+# What this repository tells the canon's files. `mise run fix` writes
+# them from here; nobody edits them by hand.
+#
+# Each table is a workflow the repository runs, named for its file in
+# workflow-templates/ of monumental-archive/.github. Its keys are the
+# inputs the workflow passes, with the repository's reasons as comments
+# beside them; an empty table passes none.
+default-branch = "main"
+
+[workflows."ci.yml"]
+
+[workflows."deep-tests.yml"]
+
+[workflows."dependencies.yml"]
+
+[workflows."dependency-review.yml"]
+
+[workflows."level.yml"]
+# This repository publishes no release and no digest, so it bears no
+# build or dependency evidence.
+tracks = "source"
+
+[workflows."own-audits.yml"]
+
+[workflows."public-api.yml"]
+
+[workflows."records.yml"]
+
+[workflows."scorecard.yml"]
+
+[workflows."source-attest.yml"]
