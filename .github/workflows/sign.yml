@@ -1,3 +1,4 @@
+---
 # THE ORG'S SIGNING IDENTITY. Every artifact this organisation publishes
 # names this file as its SLSA `builder.id`, because the GitHub Actions
 # buildType defines that field as the entity that *generated the
@@ -52,7 +53,6 @@
 # becomes the Fulcio certificate identity of every artifact the org ships,
 # and Sigstore is append-only: a rename breaks verification for everything
 # previously published, unfixably.
----
 name: sign
 
 "on":
@@ -210,6 +210,7 @@ jobs:
           UNTRUSTED_PREDICATE_TYPE: ${{ inputs.predicate-type }}
           UNTRUSTED_PREDICATE: ${{ inputs.predicate }}
           UNTRUSTED_BUNDLE_ARTIFACT: ${{ inputs.bundle-artifact }}
+        shell: bash
         run: |
           set -euo pipefail
           # Checked before anything is written: it is the one input that
@@ -355,7 +356,7 @@ jobs:
       # artifact bytes themselves.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         id: attest
-        if: steps.manifest.outputs.mode == 'files' && steps.manifest.outputs.predicate == 'false'
+        if: ${{ steps.manifest.outputs.mode == 'files' && steps.manifest.outputs.predicate == 'false' }}
         with:
           subject-checksums: ${{ env.SUBJECTS_FILE }}
 
@@ -367,7 +368,7 @@ jobs:
       # avoids a second trip through expression expansion.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         id: attest-predicate
-        if: steps.manifest.outputs.mode == 'files' && steps.manifest.outputs.predicate == 'true'
+        if: ${{ steps.manifest.outputs.mode == 'files' && steps.manifest.outputs.predicate == 'true' }}
         with:
           subject-checksums: ${{ env.SUBJECTS_FILE }}
           predicate-type: ${{ inputs.predicate-type }}
@@ -382,14 +383,14 @@ jobs:
       # Revisit as a written decision, not as a default.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         id: attest-image
-        if: steps.manifest.outputs.mode == 'image' && steps.manifest.outputs.predicate == 'false'
+        if: ${{ steps.manifest.outputs.mode == 'image' && steps.manifest.outputs.predicate == 'false' }}
         with:
           subject-name: ${{ inputs.image-name }}
           subject-digest: ${{ inputs.image-digest }}
 
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         id: attest-image-predicate
-        if: steps.manifest.outputs.mode == 'image' && steps.manifest.outputs.predicate == 'true'
+        if: ${{ steps.manifest.outputs.mode == 'image' && steps.manifest.outputs.predicate == 'true' }}
         with:
           subject-name: ${{ inputs.image-name }}
           subject-digest: ${{ inputs.image-digest }}

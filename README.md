@@ -1,7 +1,7 @@
 # signer
 
 <!-- badges:begin -->
-[![ci](https://github.com/monumental-archive/signer/actions/workflows/gate.yml/badge.svg)](https://github.com/monumental-archive/signer/actions/workflows/gate.yml)
+[![ci](https://github.com/monumental-archive/signer/actions/workflows/ci.yml/badge.svg)](https://github.com/monumental-archive/signer/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/monumental-archive/signer/badge)](https://scorecard.dev/viewer/?uri=github.com/monumental-archive/signer)
 [![SLSA source](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmonumental-archive%2Fsigner%2Flevels%2Fsigner%2Fsource.shield.json)](https://raw.githubusercontent.com/monumental-archive/signer/levels/signer/source.report.json)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16737/badge)](https://www.bestpractices.dev/projects/16737)
@@ -57,10 +57,11 @@ that signs on a caller's behalf.
 The other ten workflows are the org's own stubs, and none of them can be
 called from another repository:
 
-- [`gate.yml`](.github/workflows/gate.yml): the org CI gate on pull
+- [`ci.yml`](.github/workflows/ci.yml): the org CI gate on pull
   requests, pushes to `main` and the merge queue.
 - [`dependencies.yml`](.github/workflows/dependencies.yml): the
-  dependencies and pins, held to the live advisory feed and registries.
+  dependencies and pins, held to the live advisory feed and registries,
+  and the lock a pull request that moves a pin needs.
 - [`deep-tests.yml`](.github/workflows/deep-tests.yml): fuzz targets,
   coverage floors and random-seed properties.
 - [`public-api.yml`](.github/workflows/public-api.yml): the public API

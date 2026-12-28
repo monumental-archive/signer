@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
+#MISE description="sign.yml's input step, cut from the workflow and run row by row (pytest)"
 set -euo pipefail
 # pytest through the belt's `measured` (#1667), the one way the canon
 # starts a Python suite (#2177). An explicit path rather than a walk
 # from `.`: a discovery root is a claim about what is tested, and a
 # wildcard makes that claim silently.
-"${ORG_PYTHON:?${ORG_PYTHON_UNSET}}" -I "${ORG_CANON_DIR:?}" measured pytest tests
+mise run belt -- measured pytest tests
